@@ -326,19 +326,21 @@ Google Chat を接続する場合は、[専用手順](../google-chat.md)に従�
 Scheduler を管理するデプロイ SA には、API の有効状態を確認する `roles/serviceusage.serviceUsageViewer` も必要。
 Google Chat を無効にするときは、既存ジョブの停止が完了するまで `GOOGLE_CHAT_POLL_TOKEN_SECRET` の variable を残す。Google Chat を導入しておらず参照名も未設定の場合は、Scheduler の操作をスキップする。
 
-`main` への push（マージ）または **`main` ブランチに対する** 手動 `workflow_dispatch` で [`deploy-cloud-run.yml`](../../.github/workflows/deploy-cloud-run.yml) が起動する。deploy ジョブは `github.ref == 'refs/heads/main'` に固定されているため、feature ブランチを選んで `workflow_dispatch` しても deploy は実行されない（`quality-gate` のみ）。PR でも `quality-gate` のみ実行され、deploy は行われない。
+`main` への push（マージ）または **`main` ブランチに対する** 手動 `workflow_dispatch` で [`deploy-cloud-run.yml`](../../.github/workflows/deploy-cloud-run.yml) が起動する。deploy ジョブは `github.ref == 'refs/heads/main'` に固定されているため、feature ブランチを選んで `workflow_dispatch` しても deploy は実行されない（`quality-gate` と `scan-image` のみ）。PR でも `quality-gate` と `scan-image` のみ実行され、deploy は行われない。すべての外部 Action は 40 文字のコミット SHA で固定している。
 
 1. **quality-gate**: `pnpm install --frozen-lockfile` → `pnpm lint` → `pnpm typecheck` → `pnpm test --coverage`。
-2. **deploy**（`quality-gate` 成功後、`github.ref == 'refs/heads/main'`（push / dispatch）かつ upstream リポジトリのときのみ）:
-   1. WIF で `<DEPLOY_SA_EMAIL>` を impersonate（`google-github-actions/auth@v2`）。
+2. **scan-image**（GCP 認証・シークレットを持たない独立ジョブ、`permissions: contents: read`）:
+   1. `docker buildx` で本番用イメージをローカルビルド（`push: false`, `load: true`）。
+   2. **Trivy** で CRITICAL/HIGH 脆弱性をスキャン（検出時は後続の deploy を実行せず中断、`ignore-unfixed`）。
+3. **deploy**（`quality-gate` と `scan-image` の成功後、`github.ref == 'refs/heads/main'`（push / dispatch）かつ upstream リポジトリのときのみ）:
+   1. WIF で `<DEPLOY_SA_EMAIL>` を impersonate（`google-github-actions/auth`）。
    2. Scheduler API、ジョブ一覧参照、取得トークンと cron 式を事前検査する。Google Chat 無効かつトークン参照名が未設定の環境ではスキップする。
    3. Secret Manager から `DATABASE_URL` を一時取得し、取得直後に `::add-mask::` でマスクして `pnpm db:migrate`（drizzle-kit migrate は冪等）。
    4. `docker buildx` でイメージを build し、Artifact Registry へ **git SHA タグ**（+ `latest`）で push。
-   5. **Trivy** で CRITICAL/HIGH 脆弱性をスキャン（検出時は deploy を中断、`ignore-unfixed`）。
-   6. `gcloud run deploy <SERVICE_NAME> --image <SHA タグ>` で deploy。実行 SA = `CLOUD_RUN_SERVICE_ACCOUNT`、`--port 8080`、`--min-instances 0 --max-instances 3 --cpu 1 --memory 512Mi --cpu-throttling --timeout 300s`。
-   7. `/health` が **200** を返すことを検証（Neon 疎通の成功判定）。
-   8. Google Chat 有効時は Scheduler ジョブを作成または更新し、無効時は既存ジョブを停止する。
-   9. デプロイサマリ（Service URL / Revision / Image）を出力。
+   5. `gcloud run deploy <SERVICE_NAME> --image <SHA タグ>` で deploy。実行 SA = `CLOUD_RUN_SERVICE_ACCOUNT`、`--port 8080`、`--min-instances 0 --max-instances 3 --cpu 1 --memory 512Mi --cpu-throttling --timeout 300s`。
+   6. `/health` が **200** を返すことを検証（Neon 疎通の成功判定）。
+   7. Google Chat 有効時は Scheduler ジョブを作成または更新し、無効時は既存ジョブを停止する。
+   8. デプロイサマリ（Service URL / Revision / Image）を出力。
 
 deploy 時の `--set-env-vars`（秘密の実値は含めない。参照情報・スイッチのみ）:
 
