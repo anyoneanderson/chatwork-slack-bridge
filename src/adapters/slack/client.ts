@@ -98,13 +98,13 @@ export interface SlackClient {
    * 指定チャンネルにメッセージを投稿する（`chat.postMessage`）。
    *
    * 既存のトップレベル投稿（forwarding / attachment-mirror）に加え、`options.threadTs` 指定で
-   * スレッド返信、`message.blocks` 指定で Block Kit 投稿（送信確認 UI）に対応する。第 3 引数
-   * `options` は**任意**で、既存の 2 引数呼び出しと後方互換（CON-001）。`blocks` 併用時も `text`
-   * はフォールバック表示として常に送る。
+   * スレッド返信、`options.replyBroadcast` 指定でスレッド返信のチャンネル同時投稿、`message.blocks`
+   * 指定で Block Kit 投稿（送信確認 UI）に対応する。第 3 引数 `options` は**任意**で、既存の
+   * 2 引数呼び出しと後方互換（CON-001）。`blocks` 併用時も `text` はフォールバック表示として常に送る。
    *
    * @param channelId 投稿先チャンネル ID
    * @param message 投稿ペイロード（`{ text }` ＋任意 `blocks`）
-   * @param options 任意。`threadTs` 指定でそのスレッドに返信投稿する
+   * @param options 任意。`threadTs` 指定でそのスレッドに返信投稿し、`replyBroadcast: true` 併用でチャンネルにも同時表示する
    * @returns 投稿された Slack メッセージの `ts`（ブランド型 `SlackTs`。実行時は文字列）
    * @throws SlackApiError API 失敗（`ok: false`）・例外送出・`ts` 欠落時。エラーには
    *   bot token・本文を含めない（操作名／チャンネル ID／Slack エラーコードのみ）
@@ -112,7 +112,7 @@ export interface SlackClient {
   postMessage(
     channelId: SlackChannelId,
     message: SlackMessage,
-    options?: { threadTs?: SlackTs },
+    options?: { threadTs?: SlackTs; replyBroadcast?: boolean },
   ): Promise<{ ts: SlackTs }>;
 
   /**
@@ -168,7 +168,7 @@ export function createSlackClient(deps: {
     async postMessage(
       channelId: SlackChannelId,
       message: SlackMessage,
-      options?: { threadTs?: SlackTs },
+      options?: { threadTs?: SlackTs; replyBroadcast?: boolean },
     ): Promise<{ ts: SlackTs }> {
       const op = "slack.postMessage";
 
@@ -177,7 +177,7 @@ export function createSlackClient(deps: {
         response = await web.chat.postMessage(
           // exactOptionalPropertyTypes 対応: undefined を持つキーを混ぜないよう条件付きで組み立てる。
           // `blocks` の SDK 型（KnownBlock | Block）と内部の構造型 SlackBlock の差は境界でのみ吸収する。
-          buildChatArgs(channelId, message, options?.threadTs),
+          buildChatArgs(channelId, message, options),
         );
       } catch (error) {
         // SDK は API エラー（platform / rate-limit / network）で例外を送出する。
@@ -267,29 +267,34 @@ interface ChatArgsBase {
   channel: string;
   text: string;
   thread_ts?: string;
+  reply_broadcast?: boolean;
   blocks?: SlackBlock[];
 }
 
 /**
- * `chat.postMessage` の引数を組み立てる（`thread_ts` / `blocks` を任意で付与）。
+ * `chat.postMessage` の引数を組み立てる（`thread_ts` / `reply_broadcast` / `blocks` を任意で付与）。
  *
  * `exactOptionalPropertyTypes` 下では `undefined` を持つキーを混ぜると不要キー送出になるため、
- * 値があるときだけキーを足す。`text` はブロック併用時のフォールバック表示として常に渡す（NFR-002
- * で本文はログには出さないが、Slack 投稿先＝信頼境界内には載る）。
+ * 値があるときだけキーを足す。`reply_broadcast` は `thread_ts` と併用するパラメータのため、
+ * `threadTs` が指定されかつ `replyBroadcast` が `true` の場合のみ付与する。`text` はブロック併用時の
+ * フォールバック表示として常に渡す（NFR-002 で本文はログには出さないが、Slack 投稿先＝信頼境界内には載る）。
  *
  * @param channelId 投稿先チャンネル ID
  * @param message 投稿ペイロード（`{ text }` ＋任意 `blocks`）
- * @param threadTs スレッド返信先の `ts`（未指定ならトップレベル投稿）
+ * @param options 任意のスレッド返信・チャンネル同時投稿オプション
  * @returns SDK にそのまま渡せる `chat.postMessage` 引数
  */
 function buildChatArgs(
   channelId: SlackChannelId,
   message: SlackMessage,
-  threadTs: SlackTs | undefined,
+  options?: { threadTs?: SlackTs; replyBroadcast?: boolean },
 ): ChatPostMessageArgs {
   const args: ChatArgsBase = { channel: channelId, text: message.text };
-  if (threadTs !== undefined) {
-    args.thread_ts = threadTs;
+  if (options?.threadTs !== undefined) {
+    args.thread_ts = options.threadTs;
+    if (options.replyBroadcast) {
+      args.reply_broadcast = true;
+    }
   }
   if (message.blocks !== undefined) {
     args.blocks = message.blocks;

@@ -205,6 +205,58 @@ describe("createSlackClient.postMessage", () => {
     });
   });
 
+  it("passes reply_broadcast: true alongside thread_ts when replyBroadcast is true", async () => {
+    // Arrange: スレッド返信をチャンネルにも同時表示する。
+    postMessageMock.mockResolvedValue({ ok: true, ts: DUMMY_TS });
+    const client = createSlackClient({ botToken: DUMMY_BOT_TOKEN });
+
+    // Act
+    await client.postMessage(
+      DUMMY_CHANNEL_ID,
+      { text: DUMMY_TEXT },
+      { threadTs: toSlackTs(DUMMY_TS), replyBroadcast: true },
+    );
+
+    // Assert
+    expect(postMessageMock).toHaveBeenCalledWith({
+      channel: DUMMY_CHANNEL_ID,
+      text: DUMMY_TEXT,
+      thread_ts: DUMMY_TS,
+      reply_broadcast: true,
+    });
+  });
+
+  it("omits reply_broadcast when replyBroadcast is false or threadTs is omitted", async () => {
+    // Arrange: false 指定時・トップレベル投稿時は reply_broadcast キーを送出しない。
+    postMessageMock.mockResolvedValue({ ok: true, ts: DUMMY_TS });
+    const client = createSlackClient({ botToken: DUMMY_BOT_TOKEN });
+
+    // Act
+    await client.postMessage(
+      DUMMY_CHANNEL_ID,
+      { text: DUMMY_TEXT },
+      { threadTs: toSlackTs(DUMMY_TS), replyBroadcast: false },
+    );
+    await client.postMessage(DUMMY_CHANNEL_ID, { text: DUMMY_TEXT }, { replyBroadcast: true });
+
+    // Assert
+    const falseArg = postMessageMock.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(falseArg).toEqual({
+      channel: DUMMY_CHANNEL_ID,
+      text: DUMMY_TEXT,
+      thread_ts: DUMMY_TS,
+    });
+    expect(falseArg).not.toHaveProperty("reply_broadcast");
+
+    const topLevelArg = postMessageMock.mock.calls[1]?.[0] as Record<string, unknown>;
+    expect(topLevelArg).toEqual({
+      channel: DUMMY_CHANNEL_ID,
+      text: DUMMY_TEXT,
+    });
+    expect(topLevelArg).not.toHaveProperty("thread_ts");
+    expect(topLevelArg).not.toHaveProperty("reply_broadcast");
+  });
+
   it("omits thread_ts and blocks keys entirely for a plain top-level post (backward compat)", async () => {
     // Arrange: 既存の 2 引数呼び出しでは undefined キーを混ぜない（exactOptionalPropertyTypes）。
     postMessageMock.mockResolvedValue({ ok: true, ts: DUMMY_TS });
@@ -213,10 +265,11 @@ describe("createSlackClient.postMessage", () => {
     // Act
     await client.postMessage(DUMMY_CHANNEL_ID, { text: DUMMY_TEXT });
 
-    // Assert: 余計なキーが付かない（thread_ts / blocks を持たない）。
+    // Assert: 余計なキーが付かない（thread_ts / reply_broadcast / blocks を持たない）。
     const callArg = postMessageMock.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(callArg).toEqual({ channel: DUMMY_CHANNEL_ID, text: DUMMY_TEXT });
     expect(callArg).not.toHaveProperty("thread_ts");
+    expect(callArg).not.toHaveProperty("reply_broadcast");
     expect(callArg).not.toHaveProperty("blocks");
   });
 });
