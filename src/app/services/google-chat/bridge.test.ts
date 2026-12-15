@@ -104,9 +104,16 @@ describe.skipIf(!databaseUrl)("Google Chat の永続配送（実 PostgreSQL）",
     await expireCooldown();
     await f.bridge.poll();
     expect(f.slackClient.postMessage).toHaveBeenCalledTimes(2);
-    expect(f.slackClient.postMessage.mock.calls[1]?.[2]).toEqual({ threadTs: "1.000000" });
+    expect(f.slackClient.postMessage.mock.calls[0]?.[2]).toBeUndefined();
+    expect(f.slackClient.postMessage.mock.calls[1]?.[2]).toEqual({
+      threadTs: "1.000000",
+      replyBroadcast: true,
+    });
     expect(f.slackClient.postMessage.mock.calls[0]?.[1].text).not.toContain("<!channel>");
-    expect(f.slackClient.postMessage.mock.calls[0]?.[1].blocks[0].text.type).toBe("plain_text");
+    expect(f.slackClient.postMessage.mock.calls[0]?.[1].blocks[0].type).toBe("rich_text");
+    expect(
+      f.slackClient.postMessage.mock.calls[0]?.[1].blocks[0].elements[0].elements[0].type,
+    ).toBe("text");
     const restarted = createGoogleChatBridge({
       db,
       client: f.client,
@@ -228,12 +235,14 @@ describe.skipIf(!databaseUrl)("Google Chat の永続配送（実 PostgreSQL）",
     await f.bridge.poll();
     await f.bridge.handleReply({ ...event, user: "UOTHER" });
     await f.bridge.handleReply({ ...event, bot_id: "BFAKE" });
+    await f.bridge.handleReply({ ...event, subtype: "thread_broadcast" });
     expect(await db.db.select().from(outbox)).toHaveLength(0);
     expect(await f.bridge.handleReply({ ...event, thread_ts: "unmanaged" })).toBe(false);
     await f.bridge.handleReply(event);
     await f.bridge.handleReply(event);
     expect(await db.db.select().from(outbox)).toHaveLength(1);
     expect(f.slackClient.postMessage).toHaveBeenCalledTimes(2);
+    expect(f.slackClient.postMessage.mock.calls[1]?.[2]).toEqual({ threadTs: "1.000000" });
     expect(f.client.createReply).not.toHaveBeenCalled();
   });
   it("確認ボタンの並行二重押下でも同じ thread に1回だけ送る", async () => {
@@ -482,7 +491,9 @@ describe.skipIf(!databaseUrl)("Google Chat の永続配送（実 PostgreSQL）",
     const [row] = await db.db.select().from(outbox);
     if (!row) throw Error("missing intent");
     expect(row.body).toBe(body);
-    expect(f.slackClient.postMessage.mock.calls[1]?.[1].blocks[0].text.text).toContain(body);
+    expect(
+      f.slackClient.postMessage.mock.calls[1]?.[1].blocks[0].elements[0].elements[0].text,
+    ).toContain(body);
     f.client.createReply.mockResolvedValue({
       ...message("sent"),
       text: body,

@@ -1,4 +1,7 @@
-import type { SlackMessage } from "@/adapters/slack/types";
+import type { SlackBlock, SlackMessage } from "@/adapters/slack/types";
+
+const MAX_DISPLAY_LENGTH = 35000;
+const RICH_TEXT_CHUNK_LENGTH = 2800;
 
 /**
  * Slack のフォールバック表示用に予約文字をエスケープする。
@@ -10,25 +13,44 @@ export function escapeSlackText(text: string): string {
 }
 
 /**
- * 外部の表示名と本文を、メンションとして解釈されない plain_text ブロックにする。
+ * 外部の表示名と本文を、改行を保ちつつメンションや書式として解釈されない rich_text ブロックにする。
+ *
+ * `section` の `plain_text` は Slack 側で改行が空白に潰れるため、`rich_text` の `text` 要素で送る。
+ *
  * @param text 表示する平文
  * @returns 全文のブロックと長さを制限したフォールバック文
  * @throws Error 表示可能な文字数を超えた場合
  */
 export function plainMessage(text: string): SlackMessage {
   // 操作ボタン用の余裕を残し、Slack による本文の切り詰めを避ける。
-  if (text.length > 35000) throw new Error("Google Chat Slack display exceeds supported size");
-  const blocks = [];
-  for (let offset = 0; offset < text.length; offset += 2800) {
+  if (text.length > MAX_DISPLAY_LENGTH) {
+    throw new Error("Google Chat Slack display exceeds supported size");
+  }
+  const blocks: SlackBlock[] = [];
+  for (let offset = 0; offset < text.length; ) {
+    let end = Math.min(offset + RICH_TEXT_CHUNK_LENGTH, text.length);
+    // サロゲートペア（絵文字等）の途中で切ると文字化けするため、上位サロゲートの直前で区切る。
+    if (end < text.length) {
+      const code = text.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        end -= 1;
+      }
+    }
     blocks.push({
-      type: "section",
-      text: { type: "plain_text", text: text.slice(offset, offset + 2800), emoji: false },
+      type: "rich_text",
+      elements: [
+        {
+          type: "rich_text_section",
+          elements: [{ type: "text", text: text.slice(offset, end) }],
+        },
+      ],
     });
+    offset = end;
   }
   const fallback = escapeSlackText(text);
   return {
     text:
-      fallback.length <= 35000
+      fallback.length <= MAX_DISPLAY_LENGTH
         ? fallback
         : "Google Chat のメッセージです。本文はメッセージの詳細表示で確認してください。",
     blocks,

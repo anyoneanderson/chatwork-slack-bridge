@@ -297,7 +297,10 @@ export function createGoogleChatBridge({
         const posted = await slackClient.postMessage(
           channel,
           content,
-          thread.slackRootTs ? { threadTs: toSlackTs(thread.slackRootTs) } : undefined,
+          // スレッド未参加の利用者にも新着として届くよう、スレッド返信は常にチャンネルにも表示する。
+          thread.slackRootTs
+            ? { threadTs: toSlackTs(thread.slackRootTs), replyBroadcast: true }
+            : undefined,
         );
         await db.transaction(async (tx) => {
           await tx
