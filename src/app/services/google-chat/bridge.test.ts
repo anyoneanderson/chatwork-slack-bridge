@@ -110,7 +110,10 @@ describe.skipIf(!databaseUrl)("Google Chat の永続配送（実 PostgreSQL）",
       replyBroadcast: true,
     });
     expect(f.slackClient.postMessage.mock.calls[0]?.[1].text).not.toContain("<!channel>");
-    expect(f.slackClient.postMessage.mock.calls[0]?.[1].blocks[0].text.type).toBe("plain_text");
+    expect(f.slackClient.postMessage.mock.calls[0]?.[1].blocks[0].type).toBe("rich_text");
+    expect(
+      f.slackClient.postMessage.mock.calls[0]?.[1].blocks[0].elements[0].elements[0].type,
+    ).toBe("text");
     const restarted = createGoogleChatBridge({
       db,
       client: f.client,
@@ -488,7 +491,9 @@ describe.skipIf(!databaseUrl)("Google Chat の永続配送（実 PostgreSQL）",
     const [row] = await db.db.select().from(outbox);
     if (!row) throw Error("missing intent");
     expect(row.body).toBe(body);
-    expect(f.slackClient.postMessage.mock.calls[1]?.[1].blocks[0].text.text).toContain(body);
+    expect(
+      f.slackClient.postMessage.mock.calls[1]?.[1].blocks[0].elements[0].elements[0].text,
+    ).toContain(body);
     f.client.createReply.mockResolvedValue({
       ...message("sent"),
       text: body,

@@ -6,18 +6,36 @@ import {
 } from "@/app/services/google-chat/presentation";
 
 describe("Google Chat の Slack 表示", () => {
-  it("外部本文や表示名のメンション・リンク記法を plain_text に保つ", () => {
+  function extractRichText(block: { type: string; [key: string]: unknown }): string {
+    expect(block.type).toBe("rich_text");
+    const sections = block.elements as {
+      type: string;
+      elements: { type: string; text: string }[];
+    }[];
+    expect(sections).toHaveLength(1);
+    expect(sections[0]?.type).toBe("rich_text_section");
+    expect(sections[0]?.elements).toHaveLength(1);
+    expect(sections[0]?.elements[0]?.type).toBe("text");
+    return sections[0]?.elements[0]?.text ?? "";
+  }
+
+  it("外部本文や表示名の改行・空行とメンション・リンク・書式記法を rich_text の text に保つ", () => {
     const externalText =
-      "Dummy <!channel> & <@UDUMMY>\n<https://example.test/untrusted|Google Chat で開く>";
+      "Dummy <!channel> & <@UDUMMY>\n\n*bold* _italic_\n<https://example.test/untrusted|Google Chat で開く>";
     const message = plainMessage(externalText);
     expect(message.blocks).toEqual([
       {
-        type: "section",
-        text: { type: "plain_text", text: externalText, emoji: false },
+        type: "rich_text",
+        elements: [
+          {
+            type: "rich_text_section",
+            elements: [{ type: "text", text: externalText }],
+          },
+        ],
       },
     ]);
     expect(message.text).toBe(
-      "Dummy &lt;!channel&gt; &amp; &lt;@UDUMMY&gt;\n&lt;https://example.test/untrusted|Google Chat で開く&gt;",
+      "Dummy &lt;!channel&gt; &amp; &lt;@UDUMMY&gt;\n\n*bold* _italic_\n&lt;https://example.test/untrusted|Google Chat で開く&gt;",
     );
     // メッセージリンク生成は resource を検証する専用ヘルパが担当する。
     // 外部テキストの URL は mrkdwn・ボタンの URL へ変換しない。
@@ -26,7 +44,7 @@ describe("Google Chat の Slack 表示", () => {
     ).toBe(false);
   });
 
-  it("確認画面のスペース名・アカウント・返信本文も plain_text に保つ", () => {
+  it("確認画面のスペース名・アカウント・返信本文も rich_text の text に保つ", () => {
     const message = confirmationMessage(
       "dummy-outbound",
       "<@UDUMMY>",
@@ -34,12 +52,18 @@ describe("Google Chat の Slack 表示", () => {
       "<https://example.test|dummy> & reply",
     );
     expect(message.blocks?.[0]).toEqual({
-      type: "section",
-      text: {
-        type: "plain_text",
-        text: "Google Chat に送信しますか？\nスペース: <!here>\n送信アカウント: <@UDUMMY>\n\n<https://example.test|dummy> & reply",
-        emoji: false,
-      },
+      type: "rich_text",
+      elements: [
+        {
+          type: "rich_text_section",
+          elements: [
+            {
+              type: "text",
+              text: "Google Chat に送信しますか？\nスペース: <!here>\n送信アカウント: <@UDUMMY>\n\n<https://example.test|dummy> & reply",
+            },
+          ],
+        },
+      ],
     });
     expect(message.text).not.toMatch(/<|>/);
     expect(message.blocks?.[1]).toMatchObject({
@@ -52,18 +76,23 @@ describe("Google Chat の Slack 表示", () => {
     });
   });
 
-  it("35000文字は本文を欠落させず Slack の section 上限内に分割する", () => {
+  it("35000文字は本文を欠落させず Slack のブロック上限内に分割する", () => {
     const text = "a".repeat(35000);
     const message = plainMessage(text);
     expect(message.text).toBe(text);
     const parts = (message.blocks ?? []).map((block) => {
-      expect(block.type).toBe("section");
-      const textObject = block.text as { type: string; text: string };
-      expect(textObject.type).toBe("plain_text");
-      expect(textObject.text.length).toBeLessThanOrEqual(3000);
-      return textObject.text;
+      const part = extractRichText(block);
+      expect(part.length).toBeLessThanOrEqual(3000);
+      return part;
     });
     expect(parts.join("")).toBe(text);
+  });
+
+  it("分割境界にサロゲートペアがあっても文字を壊さず分割する", () => {
+    const text = `${"a".repeat(2799)}😀tail`;
+    const message = plainMessage(text);
+    const parts = (message.blocks ?? []).map((block) => extractRichText(block));
+    expect(parts).toEqual(["a".repeat(2799), "😀tail"]);
   });
 
   it("エスケープで35000文字を超える fallback は固定文とし本文を blocks に残す", () => {
@@ -73,9 +102,7 @@ describe("Google Chat の Slack 表示", () => {
       "Google Chat のメッセージです。本文はメッセージの詳細表示で確認してください。",
     );
     expect(message.text.length).toBeLessThanOrEqual(35000);
-    expect(message.blocks?.map((block) => (block.text as { text: string }).text).join("")).toBe(
-      text,
-    );
+    expect((message.blocks ?? []).map((block) => extractRichText(block)).join("")).toBe(text);
   });
 
   it("35000文字を超える本文は切り詰めて送らず拒否する", () => {
